@@ -52,7 +52,7 @@ struct Seen { uint64_t revision; std::vector<Row> rows; };
 std::mutex observedMutex;
 std::condition_variable observedWake;
 std::vector<Seen> seenApps, seenFiles;
-std::wstring launched;
+std::wstring launched, launchedPath;
 std::atomic<int> iconFetches{0};
 std::mutex providerMutex;
 std::condition_variable providerWake;
@@ -87,7 +87,7 @@ using UsageCounts = std::map<std::wstring, int>;
 std::atomic<int> rebuilds{0};
 struct PidlFree { void operator()(ITEMIDLIST* value) const { ILFree(value); } };
 struct App {
-    std::wstring name, nameLower, targetPath, settingArguments, linkTarget, area;
+    std::wstring name, nameLower, targetPath, shortcutPath, settingArguments, linkTarget, area;
     bool isSetting = false;
     bool installedOnly = false,inventoryOnly=false;
     bool targetExists=false,linkExists=false;
@@ -108,6 +108,7 @@ public:
         for (const auto* name : {L"Alpha", L"Beta"}) {
             App app; app.name = name; app.nameLower = tools::ToLower(name);
             app.targetPath = app.name + L".exe";
+            if (app.name == L"Alpha") app.shortcutPath = L"Alpha.lnk";
             apps.push_back(std::move(app));
         }
         App suite;suite.name=L"Suite en-us";suite.nameLower=L"suite en-us";suite.installedOnly=true;
@@ -158,9 +159,10 @@ std::wstring CustomCommandIconPath(const std::wstring& text) { return text; }
 void AddCustomCommandRows(std::vector<Row>*, const std::vector<CustomCommand>&, const std::wstring&, size_t,
     uint64_t, int, std::map<std::wstring, std::vector<BYTE>>*, const apps::UsageCounts*) {}
 void SpawnTrackedLaunch(std::function<void()> launch) { launch(); }
-void LaunchAppAsync(std::wstring name, std::wstring, ITEMIDLIST*, bool, std::wstring) {
+void LaunchAppAsync(std::wstring name, std::wstring target, ITEMIDLIST*, bool, std::wstring) {
     std::lock_guard lock(observedMutex);
     launched = std::move(name);
+    launchedPath = std::move(target);
     observedWake.notify_all();
 }
 namespace calc {
@@ -421,6 +423,7 @@ int main() {
         std::unique_lock lock(observedMutex);
         Check(observedWake.wait_for(lock, 2s, [] { return !launched.empty(); }), "clicked app launches");
         Check(launched == L"Alpha", "launch identity survives a replacement match list");
+        Check(launchedPath == L"Alpha.lnk", "app activation passes the original shortcut to the launcher");
     }
     {std::lock_guard lock(providerMutex);blockRebuild=true;rebuildEntered=false;}
     g_appsWarmup->Refresh(true);
